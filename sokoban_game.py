@@ -329,11 +329,16 @@ class SokobanGame:
 
         move = self.state.move_history.pop()
         self.state.player_pos = move["player_before"]
-        self.state.move_count -= 1
+        
+        if self.state.move_count > 0:
+            self.state.move_count -= 1
 
         if move["moved_box"]:
             self.state.box_positions.remove(move["box_after"])
             self.state.box_positions.append(move["box_before"])
+
+        if self.state.game_won:
+            self.state.game_won = False
 
         return True
 
@@ -356,3 +361,104 @@ class SokobanGame:
 
     def set_reverse_mode(self, enabled: bool) -> None:
         self.state.is_reverse_mode = enabled
+
+    def check_deadlock(self) -> bool:
+        for box_pos in self.state.box_positions:
+            if box_pos in self.state.target_positions:
+                continue
+            if self._is_box_stuck(box_pos):
+                return True
+        return False
+
+    def _is_box_stuck(self, box_pos: Tuple[int, int]) -> bool:
+        bx, by = box_pos
+        
+        is_wall_north = (
+            by - 1 < 0 or 
+            self.state.map_data[by - 1][bx] == CellType.WALL.value or
+            (bx, by - 1) in self.state.box_positions
+        )
+        is_wall_south = (
+            by + 1 >= self.state.height or 
+            self.state.map_data[by + 1][bx] == CellType.WALL.value or
+            (bx, by + 1) in self.state.box_positions
+        )
+        is_wall_west = (
+            bx - 1 < 0 or 
+            self.state.map_data[by][bx - 1] == CellType.WALL.value or
+            (bx - 1, by) in self.state.box_positions
+        )
+        is_wall_east = (
+            bx + 1 >= self.state.width or 
+            self.state.map_data[by][bx + 1] == CellType.WALL.value or
+            (bx + 1, by) in self.state.box_positions
+        )
+        
+        if (is_wall_north and is_wall_west):
+            nw_target = (bx - 1, by - 1) in self.state.target_positions
+            if not nw_target:
+                if not (bx - 1 >= 0 and by - 1 >= 0 and 
+                        self.state.map_data[by - 1][bx - 1] != CellType.WALL.value and
+                        (bx - 1, by - 1) not in self.state.box_positions):
+                    return True
+        
+        if (is_wall_north and is_wall_east):
+            ne_target = (bx + 1, by - 1) in self.state.target_positions
+            if not ne_target:
+                if not (bx + 1 < self.state.width and by - 1 >= 0 and 
+                        self.state.map_data[by - 1][bx + 1] != CellType.WALL.value and
+                        (bx + 1, by - 1) not in self.state.box_positions):
+                    return True
+        
+        if (is_wall_south and is_wall_west):
+            sw_target = (bx - 1, by + 1) in self.state.target_positions
+            if not sw_target:
+                if not (bx - 1 >= 0 and by + 1 < self.state.height and 
+                        self.state.map_data[by + 1][bx - 1] != CellType.WALL.value and
+                        (bx - 1, by + 1) not in self.state.box_positions):
+                    return True
+        
+        if (is_wall_south and is_wall_east):
+            se_target = (bx + 1, by + 1) in self.state.target_positions
+            if not se_target:
+                if not (bx + 1 < self.state.width and by + 1 < self.state.height and 
+                        self.state.map_data[by + 1][bx + 1] != CellType.WALL.value and
+                        (bx + 1, by + 1) not in self.state.box_positions):
+                    return True
+        
+        can_move_north = self._can_push_box_to(bx, by, 0, -1)
+        can_move_south = self._can_push_box_to(bx, by, 0, 1)
+        can_move_west = self._can_push_box_to(bx, by, -1, 0)
+        can_move_east = self._can_push_box_to(bx, by, 1, 0)
+        
+        if not any([can_move_north, can_move_south, can_move_west, can_move_east]):
+            return True
+        
+        return False
+
+    def _can_push_box_to(self, bx: int, by: int, dx: int, dy: int) -> bool:
+        new_bx = bx + dx
+        new_by = by + dy
+        
+        if not (0 <= new_bx < self.state.width and 0 <= new_by < self.state.height):
+            return False
+        
+        if self.state.map_data[new_by][new_bx] == CellType.WALL.value:
+            return False
+        
+        if (new_bx, new_by) in self.state.box_positions:
+            return False
+        
+        player_need_x = bx - dx
+        player_need_y = by - dy
+        
+        if not (0 <= player_need_x < self.state.width and 0 <= player_need_y < self.state.height):
+            return False
+        
+        if self.state.map_data[player_need_y][player_need_x] == CellType.WALL.value:
+            return False
+        
+        if (player_need_x, player_need_y) in self.state.box_positions:
+            return False
+        
+        return True

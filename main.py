@@ -22,7 +22,6 @@ class GameUI:
         self.game = SokobanGame()
         self.in_game = False
         self.endgame_mode = False
-        self.endgame_index = 0
 
     def clear_screen(self) -> None:
         if platform.system() == "Windows":
@@ -192,7 +191,7 @@ class GameUI:
         print("  残局模式说明:")
         print("  - 按预设顺序挑战残局关卡")
         print("  - 每过一关，连胜记录+1")
-        print("  - 挑战失败或退出，当前连胜清零")
+        print("  - 中途主动退出，连胜保留")
         print("  - 目标: 挑战最高连胜记录!")
         print()
 
@@ -261,14 +260,21 @@ class GameUI:
         if self.game.state.game_won:
             print("    ENTER: 继续下一个操作")
 
-    def run_game(self, level_data: dict, difficulty: Difficulty) -> bool:
+    def run_game(self, level_data: dict, difficulty: Difficulty) -> str:
         self.game.load_level(level_data, difficulty)
         self.in_game = True
+        deadlocked = False
 
         while self.in_game:
             self.clear_screen()
             self.print_header("🎮 游戏中 🎮")
             self.render_game_board()
+            
+            if deadlocked:
+                print("  ⚠️  警告: 检测到死锁! 箱子无法移动了!")
+                print("  建议按 [R] 重新开始或 [Z] 撤销")
+                print()
+            
             self.render_help()
             self.print_footer()
 
@@ -278,7 +284,7 @@ class GameUI:
                 while key != "ENTER":
                     key = self.get_key()
                 self.in_game = False
-                return True
+                return "win"
 
             key = self.get_key()
 
@@ -292,16 +298,24 @@ class GameUI:
                 self.game.move_player(Direction.RIGHT)
             elif key == "Z":
                 self.game.undo_move()
+                deadlocked = False
             elif key == "R":
                 self.game.load_level(level_data, difficulty)
+                deadlocked = False
             elif key in ("Q", "ESC"):
                 print("\n  确认退出当前关卡? (Y/N)")
                 confirm = self.get_key()
                 if confirm.upper() == "Y":
                     self.in_game = False
-                    return False
+                    return "quit"
 
-        return False
+            if not self.game.state.game_won and self.game.state.move_count > 0:
+                if self.game.check_deadlock():
+                    deadlocked = True
+                else:
+                    deadlocked = False
+
+        return "quit"
 
     def run_endgame_challenge(self) -> None:
         self.endgame_mode = True
@@ -312,22 +326,28 @@ class GameUI:
         if not all_levels:
             print("  没有可用的残局关卡!")
             input("\n  按任意键返回...")
+            self.endgame_mode = False
             return
 
         current_streak = self.game.records.get_current_streak()
-        start_index = current_streak % len(all_levels)
+        level_index = current_streak % len(all_levels)
+        round_count = current_streak // len(all_levels)
 
-        for i in range(start_index, len(all_levels)):
-            level_data, difficulty = all_levels[i]
+        while True:
+            level_data, difficulty = all_levels[level_index]
 
             self.clear_screen()
             self.print_header("🏆 残局挑战模式 🏆")
             print(f"  当前连胜: {self.game.records.get_current_streak()} 关")
             print(f"  最高记录: {self.game.records.get_best_streak()} 关")
+            if round_count > 0:
+                print(f"  已完成轮数: {round_count}")
             print()
             print(f"  下一关: {level_data['name']} ({difficulty.value})")
+            print(f"  关卡进度: {level_index + 1}/{len(all_levels)}")
             print()
             print("  准备开始挑战! 按 [ENTER] 开始...")
+            print("  按 [Q/ESC] 退出挑战 (连胜保留)")
             self.print_footer()
 
             key = self.get_key()
@@ -339,17 +359,23 @@ class GameUI:
 
             result = self.run_game(level_data, difficulty)
 
-            if result:
+            if result == "win":
                 new_streak = self.game.records.increment_streak()
+                level_index = (level_index + 1) % len(all_levels)
+                if level_index == 0:
+                    round_count += 1
+
                 self.clear_screen()
                 self.print_header("🎉 挑战成功! 🎉")
                 print(f"  连胜 +1!")
                 print(f"  当前连胜: {new_streak} 关")
                 if new_streak == self.game.records.get_best_streak() and new_streak > 1:
                     print(f"  🏆 刷新最高记录!")
+                if round_count > 0 and level_index == 0:
+                    print(f"  🎊 恭喜完成第 {round_count} 轮!")
                 print()
                 print("  按 [ENTER] 继续下一关...")
-                print("  按 [Q] 退出挑战模式 (连胜保留)")
+                print("  按 [Q/ESC] 退出挑战模式 (连胜保留)")
                 self.print_footer()
 
                 key = self.get_key()
@@ -360,34 +386,10 @@ class GameUI:
                     self.endgame_mode = False
                     return
             else:
-                self.game.records.reset_streak()
-                self.clear_screen()
-                self.print_header("💔 挑战中断 💔")
-                print(f"  连胜已重置为: 0")
-                print()
-                print("  下次再来挑战更高的记录吧!")
-                print()
-                print("  按 [ENTER] 返回...")
-                self.print_footer()
-
-                key = self.get_key()
-                while key != "ENTER":
-                    key = self.get_key()
                 self.endgame_mode = False
                 return
 
         self.endgame_mode = False
-        self.clear_screen()
-        self.print_header("🎊 恭喜! 完成一轮挑战 🎊")
-        print(f"  你完成了一轮所有残局关卡!")
-        print(f"  当前连胜: {self.game.records.get_current_streak()} 关")
-        print()
-        print("  按 [ENTER] 返回主菜单...")
-        self.print_footer()
-
-        key = self.get_key()
-        while key != "ENTER":
-            key = self.get_key()
 
     def run(self) -> None:
         while True:
